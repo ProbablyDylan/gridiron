@@ -1,7 +1,6 @@
 """Sprite files on disk: locking, atomic saves and a bounded undo history."""
 from __future__ import annotations
 
-import fcntl
 import gzip
 import hashlib
 import json
@@ -22,6 +21,42 @@ UNDO_STEPS = 100
 UNDO_BYTES = 50_000_000
 
 
+if os.name == "nt":
+    import msvcrt
+
+    def _lock(handle) -> None:
+        while True:
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:  # someone else has it
+                time.sleep(0.02)
+
+    def _unlock(handle) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(handle) -> None:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+
+    def _unlock(handle) -> None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _replace(temp: str, path: Path) -> None:
+    """os.replace, but Windows refuses while another program has the file open, if only for a moment."""
+    for wait in (0.01, 0.03, 0.1, 0.3, 0.6, None):
+        try:
+            return os.replace(temp, path)
+        except PermissionError:
+            if os.name != "nt" or wait is None:
+                raise
+            time.sleep(wait)
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     if path.is_dir():
         raise GridError(f"{path} is a folder")
@@ -33,7 +68,7 @@ def write_atomic(path: Path, data: bytes) -> None:
             os.fsync(f.fileno())
         mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
         os.chmod(temp, mode)
-        os.replace(temp, path)
+        _replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
@@ -56,8 +91,11 @@ def cache_dir(path: Path, create=True) -> Path:
 
 def open_plain(path: Path, flags: int) -> int:
     """Open a file, refusing to follow a link."""
+    if path.is_symlink():  # O_NOFOLLOW closes the gap after this check, where the system has it
+        raise GridError(f"{path} is a link; remove it")
+    extra = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
     try:
-        return os.open(path, flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+        return os.open(path, flags | extra, 0o644)
     except OSError as e:
         if path.is_symlink():
             raise GridError(f"{path} is a link; remove it") from e
@@ -72,8 +110,11 @@ def locked(path: Path):
     if path.is_dir():
         raise GridError(f"{path} is a folder, not a sprite file")
     with os.fdopen(open_plain(cache_dir(path) / "lock", os.O_RDWR | os.O_CREAT), "r+") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+        _lock(handle)
+        try:
+            yield
+        finally:
+            _unlock(handle)
 
 
 def read(path: Path) -> Sprite:

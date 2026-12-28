@@ -594,7 +594,10 @@ def reference(path: Path, action: str, name=None, file: Path | None = None, regi
             source = Path(_need(file, "file"))
             wanted = name or re.sub(r"[^\w -]", "-", source.stem)[:40]
             check_name(sprite, wanted)
-            relative = Path(os.path.relpath(source.resolve(), path.parent.resolve())).as_posix()
+            try:
+                relative = Path(os.path.relpath(source.resolve(), path.parent.resolve())).as_posix()
+            except ValueError:
+                raise GridError("the picture is on another drive; copy it into the sprite's folder first") from None
             item = {"name": wanted, "file": relative, "crop": None}
             ref = open_(item)
             sprite.references.append(item)

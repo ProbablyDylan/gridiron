@@ -1,6 +1,8 @@
 """Drawing operations. Each produces a patch: an origin plus codes, where -1 leaves a pixel alone."""
 from __future__ import annotations
 
+import unicodedata
+
 import numpy as np
 
 from .doc import CLEAR, KEEP, GridError, Sprite, is_int
@@ -69,6 +71,9 @@ def _rows(op, sprite, pixels):
 
 
 def _unknown(sprite, char):
+    if not char.isascii():
+        name = unicodedata.name(char, "an unnamed character").lower()
+        return f"{char!r} is not a plain letter but {name}, which can look the same; retype it with an ordinary keyboard letter"
     return f"color key {char!r} is not in the palette (keys: {' '.join(sprite.palette) or 'none yet'})"
 
 

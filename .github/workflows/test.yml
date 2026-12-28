@@ -1,0 +1,24 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx install uv
+      - run: uv run pytest -q
+      - name: Install and use the command, as in the README
+        shell: bash
+        run: |
+          uv tool install . && export PATH="$(uv tool dir --bin):$PATH"
+          mkdir try && cd try
+          gridiron create hero.grid.json 16x16 --palette sweetie16
+          echo '[{"op":"rect","color":"c","x":4,"y":4,"w":8,"h":8}]' | gridiron draw hero.grid.json
+          gridiron view hero.grid.json --text

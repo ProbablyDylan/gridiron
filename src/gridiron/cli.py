@@ -179,6 +179,9 @@ def run(args) -> api.Result:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # Windows consoles default to an older character set
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = parser().parse_args(argv)
     if args.command == "guide":
         print(GUIDE + "\n\n" + OPS)
@@ -203,10 +206,10 @@ def main(argv=None) -> int:
         args.file = args.file.resolve()  # a link and the file it names are one sprite
         result = run(args)
         print(result.text)
-        for data in result.images:
+        for number, data in enumerate(result.images):
             try:
                 folder = store.cache_dir(args.file)
-                preview = folder / f"view-{time.time_ns()}.png"
+                preview = folder / f"view-{time.time_ns()}-{number:02d}.png"
                 store.write_atomic(preview, data)
             except OSError as e:
                 print(f"(the picture could not be saved: {e}; use view --text)")

@@ -228,3 +228,17 @@ def test_cli_pictures_are_separate_and_links_are_one_sprite(f, tmp_path, capsys,
     assert main(["draw", str(tmp_path / "link.json")]) == 0 and main(["view", str(f)]) == 0
     seen = [line.split(": ", 1)[1] for line in capsys.readouterr().out.splitlines() if line.startswith("picture (")]
     assert len(set(seen)) == 2 and (tmp_path / "link.json").is_symlink() and rows(f)[0][0] == "a"
+
+
+def test_lookalike_letters_are_explained(f):
+    with pytest.raises(GridError, match="cyrillic small letter o"):
+        api.draw(f, [{"op": "rows", "x": 0, "y": 0, "rows": ["a\u043e"]}])
+
+
+def test_pictures_saved_together_keep_their_own_names(tmp_path, capsys):
+    path = tmp_path / "many.json"
+    api.create(path, 64, 64, ["#111"])
+    api.frames(path, "copy", frame=0, count=11)
+    assert main(["view", str(path), "--mode", "review"]) == 0
+    seen = [line for line in capsys.readouterr().out.splitlines() if line.startswith("picture (")]
+    assert len(seen) == len(set(seen)) > 1

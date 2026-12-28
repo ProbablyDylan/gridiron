@@ -2,7 +2,7 @@
 
 A pixel canvas for AI agents. An agent draws on a grid, sees the result after every edit, and corrects it. You watch in your browser and pin notes to the parts you want changed. No image generator is involved: the agent chooses every pixel.
 
-It works on Linux and probably on macOS, which has not been tested. It does not run on Windows, except inside WSL.
+It runs on Windows, macOS and Linux.
 
 ## Set up
 
@@ -28,7 +28,7 @@ The agent can only read and write inside that folder. Other MCP clients can run 
 
 ## From concept art to a sprite
 
-1. Open the live page and leave it running: `gridiron serve ~/my-game/sprites`
+1. Open a second terminal in your sprites folder, then open the live page and leave it running: `gridiron serve .`
 2. Ask Claude Code: *"Use Gridiron to make a 48x52 idle sprite for a side-scroller, in hero.grid.json. Create the sprite first, then wait for my reference."*
 3. On the page, press **Add reference**, or drop or paste your picture. Say what matters: *"Keep the red scarf and the big boots."* The picture is saved in a `refs` folder beside the sprite, and the agent is told.
 4. Watch it draw. Mark anything you want changed with Box, Brush or Pin, write a note, and press **Send**. Ask the agent to *wait for my notes* when it finishes a pass, and it will pick them up as you send them.

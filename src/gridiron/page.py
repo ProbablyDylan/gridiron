@@ -224,7 +224,8 @@ def build(root: Path, token: str, port: int):
 
 def serve(root: Path, port: int = 0, open_browser=True) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if os.name != "nt":  # there it would let another program share the port
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", port))
     port, token = sock.getsockname()[1], secrets.token_urlsafe(32)
     url = f"http://127.0.0.1:{port}/?token={token}"
