@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+.gridiron/
+.pytest_cache/
+bench/results/
