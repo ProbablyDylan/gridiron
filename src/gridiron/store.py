@@ -50,14 +50,18 @@ else:
 
 
 def patiently(action, *args):
-    """Do something to a file. Windows refuses while another program has it open, if only for a moment."""
-    for wait in (0.01, 0.03, 0.1, 0.3, 0.6, None):
+    """Do something to a file. Windows refuses while another program has it open, if only for a moment.
+
+    Many quick tries, because with several readers the free moments are short.
+    """
+    end = time.monotonic() + 2
+    while True:
         try:
             return action(*args)
         except PermissionError:
-            if os.name != "nt" or wait is None:
+            if os.name != "nt" or time.monotonic() > end:
                 raise
-            time.sleep(wait)
+            time.sleep(0.005)
 
 
 def check_writable(path: Path) -> None:
