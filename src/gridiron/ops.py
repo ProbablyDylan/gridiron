@@ -259,6 +259,8 @@ def apply(sprite: Sprite, frames: list[int], ops: list, mirror: bool = False, pa
                     _one(op, sprite, cel, mirror)
                 except GridError as e:
                     raise GridError(f"frame {index}: {e}" if len(targets) > 1 else str(e)) from None
+                except OverflowError:
+                    raise GridError("a number in it is far too large") from None
         except GridError as e:
             kind = op.get("op", "?") if isinstance(op, dict) else "?"
             raise GridError(f"nothing was drawn: operation {i} ({kind}): {e}") from None

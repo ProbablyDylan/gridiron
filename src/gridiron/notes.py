@@ -22,9 +22,25 @@ def _fingerprint(sprite: Sprite, index: int, box) -> int:
     return zlib.crc32(sprite.rgba(index, box).tobytes())
 
 
+def _sound(event: dict) -> bool:
+    """Whether a line has what the rest of this file relies on; a damaged one is left out."""
+    def ints(value, count):
+        return isinstance(value, list) and len(value) == count and all(map(is_int, value))
+
+    if not is_int(event.get("id")):
+        return False
+    if event.get("event") == "response":
+        return isinstance(event.get("by"), str) and isinstance(event.get("text", ""), str)
+    if event.get("event") != "note" or not isinstance(event.get("text"), str) or not ints(event.get("box"), 4):
+        return False
+    if event.get("ref") is not None:
+        return isinstance(event["ref"], str) and "crop" in event
+    return isinstance(event.get("frame"), str) and ints(event.get("origin"), 2) and "seen" in event
+
+
 def _events(path: Path) -> list[dict]:
     try:
-        with os.fdopen(store.open_plain(log_path(path), os.O_RDONLY), "rb") as log:
+        with os.fdopen(store.patiently(store.open_plain, log_path(path), os.O_RDONLY), "rb") as log:
             lines = log.read().decode("utf-8", "replace").split("\n")
     except FileNotFoundError:
         return []
@@ -34,7 +50,7 @@ def _events(path: Path) -> list[dict]:
             event = json.loads(line)
         except (ValueError, RecursionError):
             continue  # a line cut short by a crash loses only itself
-        if isinstance(event, dict):
+        if isinstance(event, dict) and _sound(event):
             found.append(event)
     return found
 

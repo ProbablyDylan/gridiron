@@ -216,6 +216,8 @@ class Sprite:
         """Add (or with negative numbers cut off) pixels on each side, in every frame."""
         if not all(map(is_int, (left, right, top, bottom))):
             raise GridError("left, right, top and bottom must be whole numbers")
+        if max(map(abs, (left, right, top, bottom))) > HARD_LIMIT:
+            raise GridError("that is far too many pixels to add or cut off")
         width, height = self.width + left + right, self.height + top + bottom
         if width < 1 or height < 1:
             raise GridError(f"that would leave a {width}x{height} canvas")

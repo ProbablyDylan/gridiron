@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -193,7 +194,11 @@ def main(argv=None) -> int:
         if not args.folder.is_dir():
             print(f"error: {args.folder} is not a folder", file=sys.stderr)
             return 1
-        serve(args.folder, args.port, not args.no_open)
+        try:
+            serve(args.folder, args.port, not args.no_open)
+        except (OSError, OverflowError) as e:  # usually a port that is taken
+            print(f"error: cannot open the live page on port {args.port}: {e}", file=sys.stderr)
+            return 1
         return 0
     if args.command == "mcp":
         from .server import build
@@ -204,20 +209,26 @@ def main(argv=None) -> int:
         build(args.root).run("stdio")
         return 0
     try:
-        args.file = args.file.resolve()  # a link and the file it names are one sprite
+        args.file = store.real(args.file)  # a link and the file it names are one sprite
         result = run(args)
         print(result.text)
+        folder, fresh = store.cache_dir(args.file, create=False), []
+        run_id = f"{time.time_ns()}-{secrets.token_hex(3)}"  # two views at the same moment must not share a name
         for number, data in enumerate(result.images):
             try:
                 folder = store.cache_dir(args.file)
-                preview = folder / f"view-{time.time_ns()}-{number:02d}.png"
+                preview = folder / f"view-{run_id}-{number:02d}.png"
                 store.write_atomic(preview, data)
             except OSError as e:
                 print(f"(the picture could not be saved: {e}; use view --text)")
                 return 0
-            for old in sorted(folder.glob("view-*.png"))[:-KEEP_VIEWS]:
-                old.unlink(missing_ok=True)
             print(f"picture (look at it before going on): {preview}")
+            fresh.append(preview)
+        for old in sorted(set(folder.glob("view-*.png")) - set(fresh))[:-KEEP_VIEWS] if fresh else []:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass  # open in another program; a later run will clear it
         return 0
     except (GridError, OSError, MemoryError) as e:
         print(f"error: {e or type(e).__name__}", file=sys.stderr)

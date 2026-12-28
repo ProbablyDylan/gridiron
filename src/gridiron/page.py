@@ -40,8 +40,9 @@ class Library:
     """Sprites under one folder. The browser only ever names them by id, never by path."""
 
     def __init__(self, root: Path):
-        self.root = root.resolve()
+        self.root = store.real(root)
         self.known: dict[str, tuple[int, bool]] = {}
+        self.last: dict[str, Path] = {}
 
     def scan(self) -> dict[str, Path]:
         found = {}
@@ -50,23 +51,29 @@ class Library:
             for name in files:
                 path = Path(folder, name)
                 if name.endswith(".json") and self._is_sprite(path):
-                    path = path.resolve()  # a link and the file it names are one sprite
+                    path = store.real(path)  # a link and the file it names are one sprite
                     found[hashlib.sha256(str(path).encode()).hexdigest()[:16]] = path
+        self.last = found
         return found
 
     def _is_sprite(self, path: Path) -> bool:
         try:
-            if not path.resolve().is_relative_to(self.root):
+            if not store.real(path).is_relative_to(self.root):
                 return False
             stamp = path.stat().st_mtime_ns
             if self.known.get(str(path), (None,))[0] != stamp:
                 with open(path, "rb") as f:
                     self.known[str(path)] = stamp, f'"{FORMAT}"'.encode() in f.read(200)
             return self.known[str(path)][1]
+        except PermissionError:  # on Windows, perhaps being saved right now: it is still what it was
+            return self.known.get(str(path), (None, False))[1]
         except OSError:
             return False
 
     def find(self, key: str) -> Path:
+        known = self.last.get(key)  # looking through the whole folder for every request is slow in a big project
+        if known and self._is_sprite(known):
+            return known
         try:
             return self.scan()[key]
         except KeyError:
@@ -133,7 +140,12 @@ def build(root: Path, token: str, port: int):
 
     def sprites(request, body):
         paths = library.scan()
-        items = [{"id": k, "name": p.relative_to(library.root).as_posix(), "time": p.stat().st_mtime} for k, p in paths.items()]
+        items = []
+        for k, p in paths.items():
+            try:
+                items.append({"id": k, "name": p.relative_to(library.root).as_posix(), "time": p.stat().st_mtime})
+            except OSError:
+                pass  # deleted a moment ago
         return JSONResponse(sorted(items, key=lambda i: i["name"]))
 
     def state(request, body):
@@ -229,7 +241,7 @@ def serve(root: Path, port: int = 0, open_browser=True) -> None:
     sock.bind(("127.0.0.1", port))
     port, token = sock.getsockname()[1], secrets.token_urlsafe(32)
     url = f"http://127.0.0.1:{port}/?token={token}"
-    print(f"Watching {root.resolve()}\nOpen {url}\nPress Ctrl+C to stop.", flush=True)
+    print(f"Watching {store.real(root)}\nOpen {url}\nPress Ctrl+C to stop.", flush=True)
     if open_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
     config = uvicorn.Config(build(root, token, port), log_level="warning", access_log=False)

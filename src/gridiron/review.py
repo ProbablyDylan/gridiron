@@ -35,9 +35,10 @@ def _drawing_print(sprite: Sprite) -> int:
 
 def _load(path: Path) -> dict:
     try:
-        data = json.loads((store.cache_dir(path, create=False) / "reviewed.json").read_text())
-        return {"reviews": list(data["reviews"]), "count": int(data["count"]), "first": data["first"], "rev": int(data["rev"])}
-    except (OSError, ValueError, KeyError, TypeError):
+        data = json.loads(store.patiently((store.cache_dir(path, create=False) / "reviewed.json").read_bytes))
+        reviews = [r for r in data["reviews"] if isinstance(r, dict) and all(isinstance(r.get(k), list) for k in ("codes", "frames")) and "group" in r]
+        return {"reviews": reviews, "count": int(data["count"]), "first": data["first"], "rev": int(data["rev"])}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return {"reviews": [], "count": 0, "first": None, "rev": 0}
 
 

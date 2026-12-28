@@ -82,7 +82,7 @@ def _region(sprite: Sprite, region):
 
 def create(path: Path, width: int, height: int, palette=None, large=False, parts=None) -> Result:
     sprite = Sprite.new(width, height, parse_palette(palette), bool(large), parts)
-    with store.locked(path):
+    with store.locked(path, new=True):
         if path.exists():
             raise GridError(f"{path.name} already exists; draw on it or choose another name")
         store.forget(path)
@@ -143,9 +143,13 @@ def draw(path: Path, ops: list | None = None, frame=0, palette=None, mirror=Fals
             rows = (label + _text_rows(sprite, targets[0], box, lone_part)) if box else ""
         else:
             (result, shown), rows, region = _frames_picture(sprite, targets), "", None
-        if touched_any or keys != sprite.palette:
-            store.save(path, sprite)
+        # Codes before saving, here and below: if one of the two fails, it is safe to look and try again.
+        changes = touched_any or keys != sprite.palette
+        if changes:
+            store.check_writable(path)
         code = store.issue_codes(path, True, _ids(sprite, targets if len(targets) == 1 else shown), region)
+        if changes:
+            store.save(path, sprite)
     if recolored and len(sprite.frames) > 1:
         heads.append(f"{recolored} palette color(s) changed in every frame")
     result.text = "\n".join(heads) + f"\n{_describe(sprite)}{rows}{result.text}{notebook.reminder(path, sprite)}"
@@ -395,8 +399,9 @@ def parts(path: Path, action: str, names=None, part=None, behind=None, frame=Non
         sprite.arrange()
         everywhere = action == "split" and frame is None and len(sprite.frames) > 1
         result, shown = _frames_picture(sprite, list(range(len(sprite.frames))) if everywhere else [frame or 0])
-        store.save(path, sprite)
+        store.check_writable(path)
         code = store.issue_codes(path, True, _ids(sprite, shown))
+        store.save(path, sprite)
     result.text = f"{said}\n{_describe(sprite)}{result.text}"
     return _hand_over(result, code)
 
@@ -427,8 +432,9 @@ def pose(path: Path, moves: list, seen=None) -> Result:
                 raise GridError(f"nothing was moved: move {i}: {str(e).replace('nothing was drawn: operation 0 (move): ', '').replace('; move less, or set clip=true to lose them', '')}") from None
             touched.append(frame)
         result, shown = _frames_picture(sprite, sorted(set(touched)), onion=True)  # before saving, in case it cannot be made
-        store.save(path, sprite)
+        store.check_writable(path)
         code = store.issue_codes(path, True, _ids(sprite, shown))
+        store.save(path, sprite)
     result.text = f"moved {len(moves)} part(s)\n{_describe(sprite)}{result.text}{notebook.reminder(path, sprite)}"
     return _hand_over(result, code)
 
@@ -440,8 +446,9 @@ def resize(path: Path, left=0, right=0, top=0, bottom=0, clip=False, seen=None) 
         store.check_seen(path, seen)
         sprite = store.read(path)
         sprite.resize(left, right, top, bottom, bool(clip))
-        store.save(path, sprite)
+        store.check_writable(path)
         code = store.issue_codes(path, True, _ids(sprite, [0]), _focus(sprite, None))
+        store.save(path, sprite)
     result = _picture(sprite, 0, _focus(sprite, None))
     moved = f"; what was at x 0, y 0 is now at x {left}, y {top}" if left or top else ""
     result.text = f"every frame resized{moved}\n{_describe(sprite)}{result.text}"
@@ -497,6 +504,8 @@ def export(path: Path, output: Path, kind: str = "png", frame: int = 0, scale: i
     count = 1 if kind == "png" else len(sprite.frames)
     if sprite.width * sprite.height * scale * scale * count > 100_000_000:
         raise GridError("that export would be over 100 million pixels; use a smaller scale")
+    if kind == "gif" and max(sprite.width, sprite.height) * scale > 65_535:
+        raise GridError("a GIF can be at most 65535 pixels wide or high; use a smaller scale")
     if not output.parent.is_dir():
         raise GridError(f"folder {output.parent} does not exist")
     if kind == "png":
@@ -506,10 +515,10 @@ def export(path: Path, output: Path, kind: str = "png", frame: int = 0, scale: i
     else:
         image, meta = render.export_sheet(sprite, scale, output.name)
         files = {output: image, output.with_suffix(".json"): meta.encode()}
-    linked = {(path.parent / r["file"]).resolve() for r in sprite.references}
+    linked = {store.real(path.parent / r["file"]) for r in sprite.references}
     taken = [f for f in files if f.exists()]
     for f in taken:  # overwrite only ever replaces an untouched earlier export, never someone's art or a sprite
-        if f.is_dir() or f.resolve() in linked or not store.is_unchanged_export(f):
+        if f.is_dir() or store.real(f) in linked or not store.is_unchanged_export(f):
             raise GridError(f"{f.name} already exists and is not an unchanged earlier export, so it will not be replaced; choose another name")
     if taken and not overwrite:
         raise GridError(f"{', '.join(f.name for f in taken)} already exists; set overwrite=true to replace it")
@@ -531,8 +540,8 @@ def export(path: Path, output: Path, kind: str = "png", frame: int = 0, scale: i
 
 
 def open_reference(path: Path, item: dict, root: Path | None = None) -> refs.Reference:
-    target = (path.parent / item["file"]).resolve()
-    if root is not None and not target.is_relative_to(root.resolve()):
+    target = store.real(path.parent / item["file"])
+    if root is not None and not target.is_relative_to(store.real(root)):
         raise GridError(f"reference {item['name']} points outside {root}")
     return refs.Reference(target, item["crop"])
 
@@ -595,7 +604,7 @@ def reference(path: Path, action: str, name=None, file: Path | None = None, regi
             wanted = name or re.sub(r"[^\w -]", "-", source.stem)[:40]
             check_name(sprite, wanted)
             try:
-                relative = Path(os.path.relpath(source.resolve(), path.parent.resolve())).as_posix()
+                relative = Path(os.path.relpath(store.real(source), store.real(path.parent))).as_posix()
             except ValueError:
                 raise GridError("the picture is on another drive; copy it into the sprite's folder first") from None
             item = {"name": wanted, "file": relative, "crop": None}
@@ -616,10 +625,11 @@ def reference(path: Path, action: str, name=None, file: Path | None = None, regi
                 item["crop"] = crop
             ref = open_(item)
             result = Result(f"cropped {shown(ref, item)}", render.png(ref.picture()))
-        store.save(path, sprite, remember=False, drawing=False)
+        store.check_writable(path)
         # New art to work from cancels earlier codes, so that nothing is drawn before it has been seen.
         # When the user adds it, no agent was sent the picture: a note tells them about it instead.
         code = store.issue_codes(path, True) if result.images and not by_user else None
+        store.save(path, sprite, remember=False, drawing=False)
     return _hand_over(result, code)
 
 

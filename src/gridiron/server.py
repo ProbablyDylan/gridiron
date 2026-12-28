@@ -10,7 +10,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from . import api
+from . import api, store
 from .doc import GridError
 from .guide import GUIDE, OPS
 
@@ -39,13 +39,13 @@ def _decoded(value):
 
 
 def build(root: Path) -> MCPServer:
-    root = root.resolve()
+    root = store.real(root)
     server = MCPServer("gridiron", instructions=GUIDE)
 
     def locate(file: str) -> Path:
         if "\0" in file:
             raise GridError("file names cannot contain a null character")
-        path = (root / file).resolve()
+        path = store.real(root / file)
         if path == root:
             raise GridError("that is the server's folder; name a file in it")
         if not path.is_relative_to(root):

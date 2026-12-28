@@ -41,7 +41,7 @@ def test_windows_prefix_is_not_a_link(raw, plain):
         def resolve(self):
             return raw
 
-    assert store._real(Fake()) == plain
+    assert store.real(Fake()) == Path(plain)
 
 
 def test_a_real_link_is_still_refused(tmp_path):

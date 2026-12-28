@@ -13,7 +13,7 @@ It runs on Windows, macOS and Linux.
    uv tool install git+https://github.com/ProbablyDylan/gridiron
    ```
 
-   If it warns that a folder is not on your PATH, run `uv tool update-shell` and open a new terminal. Later, `uv tool upgrade gridiron` gets the newest version.
+   If it warns that a folder is not on your PATH, run `uv tool update-shell` and open a new terminal. Later, close Claude Code and run `uv tool upgrade gridiron` to get the newest version (Windows cannot replace the program while it is running).
 
 3. Go to the folder where your sprites should live, and connect Claude Code to it:
 
@@ -51,7 +51,7 @@ This proves that a picture was opened, not that it was judged well. An agent can
 
 - **Sprites** are readable JSON and suit git. Each has one palette of up to 81 colors, any size, and any number of frames, grouped into named animations. A character can be divided into parts, such as a head and a near arm, that move separately.
 - **Exports** are PNG, a sprite sheet with JSON, or GIF. `overwrite` only replaces an earlier export that has not been edited since.
-- **`.gridiron/`** beside your sprites holds undo history, previews and notes. Git ignores it. If you move a sprite, move it and `refs` too.
+- **`.gridiron/`** beside your sprites holds undo history, previews and notes. Git ignores it. If you move a sprite, move it and `refs` too. If you rename one, give its folder in `.gridiron` the same new name, or its notes and undo history stay behind.
 
 ## Not included yet
 

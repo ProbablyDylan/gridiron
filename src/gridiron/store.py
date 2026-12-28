@@ -1,6 +1,7 @@
 """Sprite files on disk: locking, atomic saves and a bounded undo history."""
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -30,7 +31,9 @@ if os.name == "nt":
             try:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 return
-            except OSError:  # someone else has it
+            except OSError as e:
+                if e.errno not in (errno.EACCES, errno.EDEADLK):  # not "someone else has it": this drive cannot lock
+                    raise
                 time.sleep(0.02)
 
     def _unlock(handle) -> None:
@@ -46,20 +49,26 @@ else:
         fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _replace(temp: str, path: Path) -> None:
-    """os.replace, but Windows refuses while another program has the file open, if only for a moment."""
+def patiently(action, *args):
+    """Do something to a file. Windows refuses while another program has it open, if only for a moment."""
     for wait in (0.01, 0.03, 0.1, 0.3, 0.6, None):
         try:
-            return os.replace(temp, path)
+            return action(*args)
         except PermissionError:
             if os.name != "nt" or wait is None:
                 raise
             time.sleep(wait)
 
 
+def check_writable(path: Path) -> None:
+    if path.exists() and not os.access(path, os.W_OK):
+        raise GridError(f"{path} is read-only, so nothing was changed")
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     if path.is_dir():
         raise GridError(f"{path} is a folder")
+    check_writable(path)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -68,18 +77,18 @@ def write_atomic(path: Path, data: bytes) -> None:
             os.fsync(f.fileno())
         mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
         os.chmod(temp, mode)
-        _replace(temp, path)
+        patiently(os.replace, temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
 
 
-def _real(path: Path) -> str:
+def real(path: Path) -> Path:
     """Where a path really leads. On Windows, resolve() may leave a \\\\?\\ prefix on if a folder appears meanwhile."""
-    real = str(path.resolve())
-    if real.startswith("\\\\?\\UNC\\"):
-        return "\\\\" + real[8:]
-    return real.removeprefix("\\\\?\\")
+    found = str(path.resolve())
+    if found.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + found[8:])
+    return Path(found.removeprefix("\\\\?\\"))
 
 
 def cache_dir(path: Path, create=True) -> Path:
@@ -87,17 +96,15 @@ def cache_dir(path: Path, create=True) -> Path:
     base = path.parent / ".gridiron"
     folder = base / path.name
     # A cloned project could hold links here that lead somewhere else.
-    if Path(_real(folder)) != Path(_real(path.parent)) / ".gridiron" / path.name:
+    if real(folder) != real(path.parent) / ".gridiron" / path.name:
         raise GridError(f"{base} contains a link to another place; remove it")
     if create:
         folder.mkdir(parents=True, exist_ok=True)
         ignore = base / ".gitignore"
-        if not ignore.exists():
-            try:  # not a replace: several sprites may be doing this at once, which Windows refuses
-                with open(ignore, "xb") as f:
-                    f.write(b"*\n")
-            except FileExistsError:
-                pass
+        if not ignore.exists() or not ignore.stat().st_size:  # empty if a crash cut the first write short
+            # Not a replace: several sprites may be doing this at once, which Windows refuses.
+            with os.fdopen(patiently(open_plain, ignore, os.O_WRONLY | os.O_CREAT), "wb") as f:
+                f.write(b"*\n")
     return folder
 
 
@@ -115,12 +122,16 @@ def open_plain(path: Path, flags: int) -> int:
 
 
 @contextmanager
-def locked(path: Path):
-    """One writer at a time per sprite, across processes."""
+def locked(path: Path, new=False):
+    """One writer at a time per sprite, across processes. Unless `new`, the sprite must exist."""
+    if os.name == "nt" and path.name != path.name.rstrip(". "):
+        raise GridError(f"Windows does not keep a dot or space at the end of a name: {path.name!r}")
     if not path.parent.is_dir():
         raise GridError(f"folder {path.parent} does not exist")
     if path.is_dir():
         raise GridError(f"{path} is a folder, not a sprite file")
+    if not new and not path.exists():  # before a cache folder is made for a mistyped name
+        raise GridError(f"no sprite at {path}; make one with create")
     with os.fdopen(open_plain(cache_dir(path) / "lock", os.O_RDWR | os.O_CREAT), "r+") as handle:
         _lock(handle)
         try:
@@ -131,7 +142,7 @@ def locked(path: Path):
 
 def read(path: Path) -> Sprite:
     try:
-        return Sprite.loads(path.read_text("utf-8"), path.name)
+        return Sprite.loads(patiently(path.read_text, "utf-8-sig"), path.name)  # some editors add a mark in front
     except FileNotFoundError:
         raise GridError(f"no sprite at {path}; make one with create") from None
     except (OSError, UnicodeDecodeError) as e:
@@ -139,15 +150,19 @@ def read(path: Path) -> Sprite:
 
 
 def _digest(path: Path, code: str) -> str:
-    return hashlib.sha256(f"{path.name} {code}".encode()).hexdigest()
+    return hashlib.sha256(f"{path.name.casefold()} {code}".encode()).hexdigest()
 
 
 def _codes(path: Path) -> list[dict]:
     try:
-        found = json.loads((cache_dir(path, create=False) / "seen.json").read_text())
-        return [c for c in found if isinstance(c, dict) and "code" in c]
-    except (OSError, ValueError, TypeError):
+        found = json.loads(patiently((cache_dir(path, create=False) / "seen.json").read_bytes))
+        if isinstance(found, list) and found and all(isinstance(c, dict) and {"code", "frames", "region"} <= c.keys() for c in found):
+            return found
+    except FileNotFoundError:
         return []
+    except (ValueError, RecursionError):
+        pass
+    return [{"code": "", "frames": [], "region": None}]  # damaged: nothing matches until the next look
 
 
 def new_code() -> str:
@@ -219,11 +234,13 @@ def check_seen(path: Path, seen, frame=None, box=None) -> None:
 
 
 def _history(path: Path) -> list[Path]:
-    return sorted(cache_dir(path).glob("undo-*.gz"))
+    # Exactly our own names: programs that sync folders leave copies called undo-000000001.sync-conflict-...gz
+    return sorted(p for p in cache_dir(path).glob("undo-*.gz") if re.fullmatch(r"undo-[0-9]{9}\.gz", p.name))
 
 
 def save(path: Path, sprite: Sprite, remember=True, drawing=True) -> None:
     """Call inside locked(). Keeps the file being replaced as an undo step. `rev` counts changes to the drawing."""
+    check_writable(path)
     if remember and path.exists():
         history = _history(path)
         number = int(history[-1].stem.split("-")[1]) + 1 if history else 1
@@ -232,7 +249,7 @@ def save(path: Path, sprite: Sprite, remember=True, drawing=True) -> None:
         total = sum(p.stat().st_size for p in history)
         while len(history) > UNDO_STEPS or (total > UNDO_BYTES and len(history) > 1):
             total -= history[0].stat().st_size
-            history.pop(0).unlink()
+            patiently(history.pop(0).unlink)
     sprite.rev += drawing
     write_atomic(path, sprite.dumps().encode())
 
@@ -261,10 +278,12 @@ def undo(path: Path, steps: int, seen, showing) -> tuple[Sprite, int, Sprite, li
         sprite.rev = current.rev  # revisions only ever go up
         sprite.next_frame = max(sprite.next_frame, current.next_frame)  # frame ids are never reused
         sprite.references = current.references  # undo is for drawing, not for links to art
+        check_writable(path)
+        codes = issue_codes(path, True, *showing(sprite, current))
         save(path, sprite, remember=False)
         for old in history[-steps:]:
-            old.unlink()
-        return sprite, steps, current, issue_codes(path, True, *showing(sprite, current))
+            patiently(old.unlink)
+        return sprite, steps, current, codes
 
 
 def exported(file: Path, data: bytes) -> None:
@@ -285,6 +304,6 @@ def forget(path: Path) -> None:
     """Start clean when a deleted sprite's name is used again. Old notes are set aside, not lost."""
     notes = cache_dir(path) / "notes.jsonl"
     if notes.exists():
-        notes.rename(notes.with_name(f"notes-{time.time_ns()}.jsonl"))
+        patiently(notes.rename, notes.with_name(f"notes-{time.time_ns()}.jsonl"))
     for old in (*_history(path), cache_dir(path) / "reviewed.json", cache_dir(path) / "seen.json"):
-        old.unlink(missing_ok=True)
+        patiently(old.unlink, True)
