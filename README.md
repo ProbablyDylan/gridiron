@@ -13,7 +13,7 @@ It runs on Windows, macOS and Linux.
    uv tool install git+https://github.com/ProbablyDylan/gridiron
    ```
 
-   Later, `uv tool upgrade gridiron` gets the newest version.
+   If it warns that a folder is not on your PATH, run `uv tool update-shell` and open a new terminal. Later, `uv tool upgrade gridiron` gets the newest version.
 
 3. Go to the folder where your sprites should live, and connect Claude Code to it:
 

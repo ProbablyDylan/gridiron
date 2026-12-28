@@ -181,7 +181,8 @@ def run(args) -> api.Result:
 def main(argv=None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):  # Windows consoles default to an older character set
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            # PowerShell may put an invisible mark in front of piped text; "-sig" drops it.
+            stream.reconfigure(encoding="utf-8-sig" if stream is sys.stdin else "utf-8", errors="replace")
     args = parser().parse_args(argv)
     if args.command == "guide":
         print(GUIDE + "\n\n" + OPS)

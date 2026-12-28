@@ -15,10 +15,20 @@ jobs:
       - run: pipx install uv
       - run: uv run pytest -q
       - name: Install and use the command, as in the README
-        shell: bash
+        shell: pwsh
         run: |
-          uv tool install . && export PATH="$(uv tool dir --bin):$PATH"
-          mkdir try && cd try
+          $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
+          uv tool install .
+          $env:PATH = (uv tool dir --bin) + [IO.Path]::PathSeparator + $env:PATH
+          mkdir try | Out-Null; cd try
           gridiron create hero.grid.json 16x16 --palette sweetie16
-          echo '[{"op":"rect","color":"c","x":4,"y":4,"w":8,"h":8}]' | gridiron draw hero.grid.json
+          '[{"op":"rect","color":"c","x":4,"y":4,"w":8,"h":8}]' | gridiron draw hero.grid.json
           gridiron view hero.grid.json --text
+      - name: The same from the older PowerShell that comes with Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:PATH = (uv tool dir --bin) + ";" + $env:PATH; cd try
+          gridiron create old.grid.json 8x8 --palette sweetie16
+          '[{"op":"pixels","color":"c","at":[[1,1]]}]' | gridiron draw old.grid.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }

@@ -152,3 +152,29 @@ def test_adding_a_reference_from_the_page(web, f):
     assert api.notes(f, "list").text == "no open notes"  # the message about it goes with it
     web.post(base + "/reference/add", json={"name": "Cool pose", "data": data})  # the old file is kept
     assert store.read(f).references[0]["file"] == "refs/Cool pose-2.jpg"
+
+
+def test_the_page_really_starts_and_answers(f):
+    import subprocess
+    import sys
+    import urllib.request
+    from http.cookiejar import CookieJar
+    server = subprocess.Popen([sys.executable, "-m", "gridiron.cli", "serve", str(f.parent), "--no-open"],
+                              stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        lines = [server.stdout.readline() for _ in range(2)]
+        address = lines[1].split("Open ", 1)[1].strip()
+        web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+        for _ in range(50):
+            try:
+                assert b"Gridiron" in web.open(address, timeout=5).read()
+                break
+            except ConnectionError:
+                time.sleep(0.1)
+            except urllib.error.URLError:
+                time.sleep(0.1)
+        found = web.open(address.split("?")[0] + "api/sprites", timeout=5).read()
+        assert b"s.grid.json" in found
+    finally:
+        server.terminate()
+        server.wait(10)
