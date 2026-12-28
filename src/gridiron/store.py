@@ -74,18 +74,30 @@ def write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
+def _real(path: Path) -> str:
+    """Where a path really leads. On Windows, resolve() may leave a \\\\?\\ prefix on if a folder appears meanwhile."""
+    real = str(path.resolve())
+    if real.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + real[8:]
+    return real.removeprefix("\\\\?\\")
+
+
 def cache_dir(path: Path, create=True) -> Path:
     """Undo history and previews live here, ignored by git."""
     base = path.parent / ".gridiron"
     folder = base / path.name
     # A cloned project could hold links here that lead somewhere else.
-    if folder.resolve() != path.parent.resolve() / ".gridiron" / path.name:
+    if Path(_real(folder)) != Path(_real(path.parent)) / ".gridiron" / path.name:
         raise GridError(f"{base} contains a link to another place; remove it")
     if create:
         folder.mkdir(parents=True, exist_ok=True)
         ignore = base / ".gitignore"
         if not ignore.exists():
-            write_atomic(ignore, b"*\n")
+            try:  # not a replace: several sprites may be doing this at once, which Windows refuses
+                with open(ignore, "xb") as f:
+                    f.write(b"*\n")
+            except FileExistsError:
+                pass
     return folder
 
 
